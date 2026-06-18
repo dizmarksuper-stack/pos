@@ -1,0 +1,1754 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SuperMart POS - Terminal</title>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Chart & Export Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <link href="css/pos.css" rel="stylesheet">
+</head>
+<body>
+  <!-- Auth Check -->
+  <div id="authOverlay" style="position:fixed;inset:0;background:#0a0e1a;z-index:9999;display:flex;align-items:center;justify-content:center">
+    <i class="fas fa-spinner fa-spin text-indigo-400 text-3xl"></i>
+  </div>
+
+  <!-- Top Navigation -->
+  <nav id="topNav">
+    <div class="nav-left" id="navLogoContainer">
+      <img id="navLogoImg" src="" style="max-height: 28px; max-width: 100px; display: none; object-fit: contain; border-radius: 4px; margin-right: 8px;">
+      <i id="navLogoIcon" class="fas fa-cash-register nav-logo-icon"></i>
+      <div class="flex items-center ml-2 border-l border-gray-700 pl-3">
+        <i class="fas fa-store text-xs text-indigo-400 mr-1.5"></i>
+        <select id="activeBranchSelect" class="bg-gray-800 text-white text-xs border border-gray-700 rounded px-2 py-1 focus:outline-none focus:border-indigo-500" onchange="switchActiveBranch(this.value)" style="min-width: 120px; font-weight: 600;">
+          <!-- Branches loaded dynamically -->
+        </select>
+      </div>
+    </div>
+    <div class="nav-tabs">
+      <button class="nav-tab active" data-page="billing" id="tabBilling"><i class="fas fa-receipt"></i> Billing <kbd>F1</kbd></button>
+      <button class="nav-tab" data-page="sales" id="tabSales"><i class="fas fa-history"></i> Sales</button>
+      
+      <!-- Management Dropdown / Overflow -->
+      <div class="nav-dropdown" id="managementDropdown">
+        <button class="nav-tab dropdown-trigger" id="managementDropdownBtn" onclick="toggleManagementDropdown(event)">
+          <i class="fas fa-bars-progress"></i> Management <i class="fas fa-chevron-down text-2xs ml-1" style="transition: transform 0.2s;"></i>
+        </button>
+        <div class="dropdown-menu">
+          <button class="dropdown-item" data-page="inventory" id="tabInventory"><i class="fas fa-boxes-stacked"></i> Inventory</button>
+          <button class="dropdown-item" data-page="branches" id="tabBranches"><i class="fas fa-store"></i> Branches</button>
+          <button class="dropdown-item" data-page="purchases" id="tabPurchases"><i class="fas fa-file-invoice-dollar"></i> Purchases</button>
+          <button class="dropdown-item" data-page="accounts" id="tabAccounts"><i class="fas fa-wallet"></i> Accounts</button>
+          <button class="dropdown-item" data-page="expenses" id="tabExpenses"><i class="fas fa-money-bill-wave"></i> Expenses</button>
+          <button class="dropdown-item" data-page="suppliers" id="tabSuppliers"><i class="fas fa-truck"></i> Suppliers</button>
+          <button class="dropdown-item" data-page="customers" id="tabCustomers"><i class="fas fa-users"></i> Customers</button>
+          <button class="dropdown-item" data-page="reports" id="tabReports"><i class="fas fa-chart-pie"></i> Reports</button>
+          <button class="dropdown-item" data-page="users" id="tabUsers"><i class="fas fa-user-shield"></i> Users</button>
+          <button class="dropdown-item" data-page="settings" id="tabSettings"><i class="fas fa-cogs"></i> Settings</button>
+        </div>
+      </div>
+    </div>
+    <div class="nav-right">
+      <div class="nav-user">
+        <i class="fas fa-user-circle"></i>
+        <span id="navUserName">Admin</span>
+        <span id="navUserRole" class="nav-role-badge">admin</span>
+      </div>
+      <button class="nav-logout" onclick="logout()" title="Logout"><i class="fas fa-right-from-bracket"></i></button>
+    </div>
+  </nav>
+
+  <!-- ============ BILLING PAGE ============ -->
+  <div id="pageBilling" class="page-content active-page">
+    <div class="billing-layout">
+      <!-- Left: Product Search & Grid -->
+      <div class="billing-left">
+        <div class="search-bar">
+          <i class="fas fa-search search-icon"></i>
+          <input type="text" id="productSearch" placeholder="Scan barcode or search product... (F2)" autocomplete="off">
+          <div class="search-shortcuts">
+            <kbd>F2</kbd>
+          </div>
+        </div>
+        <!-- Category Filters -->
+        <div class="category-pills" id="categoryPills">
+          <button class="cat-pill active" data-cat="all">All</button>
+        </div>
+        <!-- Product Grid -->
+        <div class="product-grid" id="productGrid"></div>
+      </div>
+
+      <!-- Right: Cart & Checkout -->
+      <div class="billing-right">
+        <!-- Cart Header -->
+        <div class="cart-header">
+          <div class="cart-title"><i class="fas fa-cart-shopping"></i> Current Bill</div>
+          <div class="cart-actions">
+            <button class="cart-btn" onclick="document.dispatchEvent(new KeyboardEvent('keydown',{'key':'F3'}))" title="Edit Quantity (F3)"><i class="fas fa-keyboard"></i> Qty <kbd>F3</kbd></button>
+            <button class="cart-btn hold-btn" onclick="holdBill()" title="Hold Bill (F8)"><i class="fas fa-pause"></i> Hold <kbd>F8</kbd></button>
+            <button class="cart-btn resume-btn" onclick="showHeldBills()" title="Resume Bill"><i class="fas fa-play"></i> Resume</button>
+            <button class="cart-btn clear-btn" onclick="clearCart()" title="Clear Cart"><i class="fas fa-trash"></i></button>
+          </div>
+        </div>
+
+        <!-- Editing alert banner -->
+        <div id="editingBillBanner" class="p-3 bg-red-900 border-b border-red-700 flex justify-between items-center text-xs text-red-200" style="display:none !important">
+          <span><i class="fas fa-edit mr-1"></i> Editing Bill: <strong id="editingInvoiceNo">INV-0000</strong></span>
+          <button class="text-white hover:text-red-400 font-bold" onclick="cancelEditingBill()">Cancel Edit</button>
+        </div>
+
+        <!-- Customer Select -->
+        <div class="customer-select">
+          <i class="fas fa-user"></i>
+          <select id="cartCustomer">
+            <option value="">Walk-in Customer</option>
+          </select>
+        </div>
+
+        <!-- Cart Items -->
+        <div class="cart-items" id="cartItems">
+          <div class="cart-empty">
+            <i class="fas fa-cart-shopping"></i>
+            <p>Cart is empty</p>
+            <span>Scan a barcode or search for products</span>
+          </div>
+        </div>
+
+        <!-- Cart Summary -->
+        <div class="cart-summary">
+          <div class="summary-row"><span>Subtotal</span><span id="cartSubtotal">Rs. 0.00</span></div>
+          <div class="summary-row"><span>Discount</span><span id="cartDiscount" class="text-green-400">- Rs. 0.00</span></div>
+          <div class="summary-row"><span>Tax</span><span id="cartTax">Rs. 0.00</span></div>
+          <div class="summary-row total-row"><span>Total</span><span id="cartTotal">Rs. 0.00</span></div>
+        </div>
+
+        <!-- Pay Button -->
+        <button class="pay-btn" onclick="openPaymentModal()" id="payBtn">
+          <i class="fas fa-credit-card"></i> Pay Now <kbd>F9</kbd>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ SALES PAGE ============ -->
+  <div id="pageSales" class="page-content" style="display:none">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-history"></i> Sales & Invoices</h2>
+        <p class="page-subtitle">Track, search, reprint, edit, or void sales transactions</p>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <div class="table-toolbar">
+        <input type="text" id="salesSearch" class="table-search" placeholder="Search sales by invoice, customer or cashier..." oninput="loadSalesList()">
+        <div class="flex items-center gap-2">
+          <span class="text-2xs text-gray-400">From:</span>
+          <input type="date" id="salesStartDate" class="table-filter" onchange="loadSalesList()">
+          <span class="text-2xs text-gray-400">To:</span>
+          <input type="date" id="salesEndDate" class="table-filter" onchange="loadSalesList()">
+        </div>
+        <select id="salesPaymentFilter" class="table-filter" onchange="loadSalesList()">
+          <option value="all">All Payment Methods</option>
+          <option value="cash">Cash Payments</option>
+          <option value="card">Card Payments</option>
+          <option value="mobile">Mobile Payments</option>
+          <option value="loyalty">Loyalty Points Payments</option>
+          <option value="credit">Credit Payments</option>
+        </select>
+        <select id="salesStatusFilter" class="table-filter" onchange="loadSalesList()">
+          <option value="all">All Statuses</option>
+          <option value="paid">Paid</option>
+          <option value="voided">Voided</option>
+        </select>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Date</th><th>Time</th><th>Invoice No</th><th>Customer</th><th>Amount</th><th>Payment</th><th>Status</th><th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="salesHistoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ INVENTORY PAGE ============ -->
+  <div id="pageInventory" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-boxes-stacked"></i> Inventory Management</h2>
+        <p class="page-subtitle">Manage products, categories, and stock levels</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn secondary" onclick="openCategoryModal()"><i class="fas fa-tags"></i> Categories</button>
+        <button class="action-btn secondary" onclick="triggerCSVImport()"><i class="fas fa-file-import"></i> Import CSV</button>
+        <input type="file" id="csvFileInput" accept=".csv" style="display:none" onchange="importProductsFromCSV(event)">
+        <button class="action-btn primary" onclick="openProductModal()"><i class="fas fa-plus"></i> Add Product</button>
+      </div>
+    </div>
+    <!-- Alerts -->
+    <div id="lowStockAlerts" class="alerts-bar" style="display:none"></div>
+    <!-- Product Table -->
+    <div class="table-wrapper">
+      <div class="table-toolbar">
+        <input type="text" id="inventorySearch" class="table-search" placeholder="Search products...">
+        <select id="inventoryFilter" class="table-filter">
+          <option value="all">All Categories</option>
+        </select>
+      </div>
+      <table class="data-table" id="inventoryTable">
+        <thead>
+          <tr>
+            <th>Product</th><th>Barcode</th><th>Category</th><th>Supplier</th><th>Cost</th><th>Price</th><th>Stock</th><th>Expiry</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="inventoryBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ SUPPLIERS PAGE ============ -->
+  <div id="pageSuppliers" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-truck"></i> Supplier Management</h2>
+        <p class="page-subtitle">Manage suppliers, contacts, and delivery addresses</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn primary" onclick="openSupplierModal()"><i class="fas fa-plus"></i> Add Supplier</button>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <input type="text" id="supplierSearch" class="table-search" placeholder="Search suppliers by name, contact or email...">
+      <table class="data-table">
+        <thead>
+          <tr><th>Name</th><th>Contact</th><th>Email</th><th>Address</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="supplierBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ PURCHASES PAGE ============ -->
+  <div id="pagePurchases" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-file-invoice"></i> Purchases & GRN</h2>
+        <p class="page-subtitle">Manage purchase bills, stock intake and Goods Received Notes (GRN)</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn primary" onclick="openNewPurchaseModal()"><i class="fas fa-plus"></i> New GRN Bill</button>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <div class="table-toolbar">
+        <input type="text" id="purchaseSearch" class="table-search" placeholder="Search purchase orders by ID or supplier...">
+        <div class="flex items-center gap-2">
+          <span class="text-2xs text-gray-400">From:</span>
+          <input type="date" id="purchaseStartDate" class="table-filter" onchange="loadPurchases()">
+          <span class="text-2xs text-gray-400">To:</span>
+          <input type="date" id="purchaseEndDate" class="table-filter" onchange="loadPurchases()">
+        </div>
+        <select id="purchaseTypeFilter" class="table-filter" onchange="loadPurchases()">
+          <option value="all">All Payment Methods</option>
+          <option value="cash">Cash Purchases</option>
+          <option value="credit">All Credit Purchases</option>
+          <option value="due">Credit Purchases (Due/Outstanding)</option>
+        </select>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr><th>PO Number</th><th>Supplier</th><th>Date</th><th>Total Cost</th><th>Status</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="purchaseBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ ACCOUNTS PAGE ============ -->
+  <!-- ============ FINANCIAL SUITE PAGE ============ -->
+  <div id="pageAccounts" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-landmark"></i> Financial Suite</h2>
+        <p class="page-subtitle">Double-Entry Bookkeeping, Chart of Accounts, and General Ledger</p>
+      </div>
+      <div class="page-actions flex gap-2">
+        <button class="action-btn secondary" onclick="openJournalModal()"><i class="fas fa-book"></i> Post Manual Journal</button>
+        <button class="action-btn primary" onclick="openCoAModal()"><i class="fas fa-plus-circle"></i> Add Account</button>
+      </div>
+    </div>
+    
+    <!-- Financial Suite Sub-Navigation -->
+    <div class="mb-4 flex flex-wrap gap-2 border-b border-gray-700 pb-2">
+      <button class="fin-tab-btn active bg-gray-800 hover:bg-gray-700 text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="coa" onclick="switchFinancialTab('coa')"><i class="fas fa-sitemap mr-1"></i> Chart of Accounts</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="cashbook" onclick="switchFinancialTab('cashbook')"><i class="fas fa-coins mr-1"></i> Cash Book</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="daybook" onclick="switchFinancialTab('daybook')"><i class="fas fa-calendar-day mr-1"></i> Day Book</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="ledger" onclick="switchFinancialTab('ledger')"><i class="fas fa-book-open mr-1"></i> General Ledger</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="trial" onclick="switchFinancialTab('trial')"><i class="fas fa-balance-scale mr-1"></i> Trial Balance</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="pnl" onclick="switchFinancialTab('pnl')"><i class="fas fa-file-invoice-dollar mr-1"></i> P&L Statement</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="balsheet" onclick="switchFinancialTab('balsheet')"><i class="fas fa-building mr-1"></i> Balance Sheet</button>
+      <button class="fin-tab-btn bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-4 py-2 rounded-t-lg font-semibold" data-tab="aging" onclick="switchFinancialTab('aging')"><i class="fas fa-clock mr-1"></i> AR/AP Aging</button>
+      <div style="flex-grow: 1"></div>
+      <button class="action-btn secondary sm" onclick="openCurrencyModal()"><i class="fas fa-money-bill-wave"></i> Currencies</button>
+      <button class="action-btn secondary sm" onclick="openRecurringModal()"><i class="fas fa-redo"></i> Recurring</button>
+      <button class="action-btn primary sm" onclick="printFinancialReport()"><i class="fas fa-print"></i> Print</button>
+      <button class="action-btn primary sm bg-green-600 hover:bg-green-500" onclick="exportFinancialReport('excel')"><i class="fas fa-file-excel"></i> Excel</button>
+    </div>
+
+    <!-- 1. Chart of Accounts Pane -->
+    <div id="finPane_coa" class="fin-tab-pane">
+      <!-- Financial Dashboard Cards -->
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
+        <div class="glass-card-sm p-6 flex flex-col justify-between border-l-4 border-green-500">
+          <span class="text-xs text-gray-400 font-bold uppercase tracking-wider">Total Assets</span>
+          <h3 class="text-2xl font-extrabold text-green-400 mt-2" id="kpiTotalAssets">Rs. 0.00</h3>
+        </div>
+        <div class="glass-card-sm p-6 flex flex-col justify-between border-l-4 border-red-500">
+          <span class="text-xs text-gray-400 font-bold uppercase tracking-wider">Total Liabilities</span>
+          <h3 class="text-2xl font-extrabold text-red-400 mt-2" id="kpiTotalLiabilities">Rs. 0.00</h3>
+        </div>
+        <div class="glass-card-sm p-6 flex flex-col justify-between border-l-4 border-blue-500">
+          <span class="text-xs text-gray-400 font-bold uppercase tracking-wider">Net Equity</span>
+          <h3 class="text-2xl font-extrabold text-blue-400 mt-2" id="kpiNetEquity">Rs. 0.00</h3>
+        </div>
+        <div class="glass-card-sm p-6 flex flex-col justify-between border-l-4 border-yellow-500">
+          <span class="text-xs text-gray-400 font-bold uppercase tracking-wider">Net Income (P&L)</span>
+          <h3 class="text-2xl font-extrabold text-yellow-400 mt-2" id="kpiNetIncome">Rs. 0.00</h3>
+        </div>
+      </div>
+
+      <!-- Chart of Accounts Table -->
+      <div class="glass-card-sm p-0 overflow-hidden mb-6">
+        <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
+          <h3 class="text-lg font-bold text-white"><i class="fas fa-sitemap mr-2"></i> Chart of Accounts</h3>
+          <input type="text" id="coaSearch" class="bg-gray-900 border border-gray-600 rounded px-3 py-1 text-sm text-white focus:outline-none focus:border-indigo-500" placeholder="Search accounts...">
+        </div>
+        <div class="table-wrapper m-0 rounded-none border-0" style="max-height: 400px; overflow-y: auto;">
+          <table class="data-table">
+            <thead class="sticky top-0 bg-gray-800">
+              <tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th class="text-right">Balance</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="coaBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Recent Journal Entries -->
+      <div class="glass-card-sm p-0 overflow-hidden">
+        <div class="p-4 border-b border-gray-700 bg-gray-800 flex justify-between items-center">
+          <h3 class="text-lg font-bold text-white"><i class="fas fa-book-open mr-2"></i> Recent Journal Entries</h3>
+          <div class="text-sm text-gray-400">Showing last 50 lines</div>
+        </div>
+        <div class="table-wrapper m-0 rounded-none border-0">
+          <table class="data-table">
+            <thead>
+              <tr><th>Date</th><th>Ref</th><th>Description</th><th>Account</th><th class="text-right">Debit</th><th class="text-right">Credit</th></tr>
+            </thead>
+            <tbody id="journalBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Cash Book Pane -->
+    <div id="finPane_cashbook" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-coins mr-2"></i> Cash & Bank Book</h3>
+        <div class="flex gap-3">
+          <select id="cbAccountFilter" class="form-input" onchange="loadCashBook()"></select>
+          <input type="date" id="cbDateFrom" class="form-input" onchange="loadCashBook()">
+          <span class="text-gray-400 self-center">to</span>
+          <input type="date" id="cbDateTo" class="form-input" onchange="loadCashBook()">
+        </div>
+      </div>
+      <div id="cashBookContent"></div>
+    </div>
+
+    <!-- 3. Day Book Pane -->
+    <div id="finPane_daybook" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-calendar-day mr-2"></i> Day Book (Daily Journal)</h3>
+        <input type="date" id="dbDate" class="form-input" onchange="loadDayBook()">
+      </div>
+      <div id="dayBookContent"></div>
+    </div>
+
+    <!-- 4. General Ledger Pane -->
+    <div id="finPane_ledger" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-book-open mr-2"></i> General Ledger</h3>
+        <div class="flex gap-3">
+          <select id="glAccountFilter" class="form-input" onchange="loadGeneralLedger()"></select>
+          <input type="date" id="glDateFrom" class="form-input" onchange="loadGeneralLedger()">
+          <span class="text-gray-400 self-center">to</span>
+          <input type="date" id="glDateTo" class="form-input" onchange="loadGeneralLedger()">
+        </div>
+      </div>
+      <div id="generalLedgerContent"></div>
+    </div>
+
+    <!-- 5. Trial Balance Pane -->
+    <div id="finPane_trial" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-balance-scale mr-2"></i> Trial Balance</h3>
+        <div class="flex gap-2 items-center">
+          <span class="text-sm text-gray-400">As of:</span>
+          <input type="date" id="tbDate" class="form-input" onchange="loadTrialBalance()">
+        </div>
+      </div>
+      <div id="trialBalanceContent"></div>
+    </div>
+
+    <!-- 6. P&L Pane -->
+    <div id="finPane_pnl" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-file-invoice-dollar mr-2"></i> Profit & Loss Statement</h3>
+        <div class="flex gap-3">
+          <input type="date" id="plDateFrom" class="form-input" onchange="loadProfitLoss()">
+          <span class="text-gray-400 self-center">to</span>
+          <input type="date" id="plDateTo" class="form-input" onchange="loadProfitLoss()">
+        </div>
+      </div>
+      <div id="pnlContent"></div>
+    </div>
+
+    <!-- 7. Balance Sheet Pane -->
+    <div id="finPane_balsheet" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-building mr-2"></i> Balance Sheet</h3>
+        <div class="flex gap-2 items-center">
+          <span class="text-sm text-gray-400">As of:</span>
+          <input type="date" id="bsDate" class="form-input" onchange="loadBalanceSheet()">
+        </div>
+      </div>
+      <div id="balanceSheetContent"></div>
+    </div>
+
+    <!-- 8. AR/AP Aging Pane -->
+    <div id="finPane_aging" class="fin-tab-pane glass-card-sm p-4" style="display: none;">
+      <div class="flex justify-between items-center mb-4 border-b border-gray-700 pb-4">
+        <h3 class="text-lg font-bold text-white"><i class="fas fa-clock mr-2"></i> AR/AP Aging Report</h3>
+        <span class="text-sm text-gray-400">Calculated as of today</span>
+      </div>
+      <div id="agingContent"></div>
+    </div>
+  </div>
+
+  <!-- ============ EXPENSES PAGE ============ -->
+  <div id="pageExpenses" class="page-content" style="display:none">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-money-bill-wave"></i> Expenses</h2>
+        <p class="page-subtitle">Manage daily operational expenses and outflows</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn primary" onclick="openExpenseModal()"><i class="fas fa-plus-circle"></i> Record Expense</button>
+      </div>
+    </div>
+    <div class="table-wrapper mt-4">
+      <table class="data-table">
+        <thead>
+          <tr><th>Date</th><th>Expense No</th><th>Category</th><th>Account Paid From</th><th>Amount</th><th>Description</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="expensesBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ CUSTOMERS PAGE ============ -->
+  <div id="pageCustomers" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-users"></i> Customer & Loyalty</h2>
+        <p class="page-subtitle">Manage customer profiles and loyalty points</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn primary" onclick="openCustomerModal()"><i class="fas fa-user-plus"></i> Add Customer</button>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <input type="text" id="customerSearch" class="table-search" placeholder="Search customers by name or phone...">
+      <table class="data-table">
+        <thead>
+          <tr><th>Name</th><th>Phone</th><th>Tier</th><th>Points</th><th>Total Spent</th><th>Outstanding Due</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="customerBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ REPORTS PAGE ============ -->
+  <div id="pageReports" class="page-content" style="display:none">
+    <div class="page-header" style="flex-direction: column; align-items: stretch; gap: 1rem;">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <div>
+          <h2 class="page-title"><i class="fas fa-chart-line"></i> Advanced Reports</h2>
+          <p class="page-subtitle">Interactive dashboard, deep-dive analytics, and financial exports</p>
+        </div>
+        <div class="page-actions">
+          <button class="action-btn secondary" onclick="exportReport('pdf')"><i class="fas fa-file-pdf text-red-400"></i> PDF</button>
+          <button class="action-btn secondary" onclick="exportReport('excel')"><i class="fas fa-file-excel text-green-400"></i> Excel</button>
+          <button class="action-btn secondary" onclick="exportReport('csv')"><i class="fas fa-file-csv text-blue-400"></i> CSV</button>
+          <button class="action-btn primary" onclick="printReport()"><i class="fas fa-print"></i> Print</button>
+        </div>
+      </div>
+      
+      <!-- Global Filters -->
+      <div class="glass-card-sm flex flex-wrap items-center justify-between p-3" style="gap: 15px;">
+        <div class="flex items-center gap-3">
+          <div class="form-group mb-0">
+            <select id="reportDateRange" class="form-input" style="width: auto; min-width: 140px; padding: 6px 12px; font-size: 13px;" onchange="handleReportDateChange()">
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="last7days">Last 7 Days</option>
+              <option value="thismonth" selected>This Month</option>
+              <option value="lastmonth">Last Month</option>
+              <option value="custom">Custom Range...</option>
+            </select>
+          </div>
+          <div class="form-group mb-0" id="customDateContainer" style="display:none; align-items:center; gap:8px;">
+            <input type="date" id="reportStartDate" class="form-input" style="padding: 5px; font-size: 12px;">
+            <span class="text-gray-400">to</span>
+            <input type="date" id="reportEndDate" class="form-input" style="padding: 5px; font-size: 12px;">
+            <button class="action-btn primary sm" onclick="loadAdvancedReports()">Apply</button>
+          </div>
+        </div>
+        
+        <div class="flex items-center gap-3">
+          <select id="reportBranchFilter" class="form-input" style="width: auto; padding: 6px 12px; font-size: 13px;" onchange="loadAdvancedReports()">
+            <!-- Populated dynamically -->
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <!-- KPI Summary Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="dashboard-kpi-card glass-card p-5 relative overflow-hidden group hover:border-indigo-500 transition-colors">
+        <div class="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
+          <i class="fas fa-coins text-5xl text-indigo-400"></i>
+        </div>
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider mb-2">Gross Sales</div>
+        <div class="text-2xl font-bold text-white mb-1" id="kpiGrossSales">Rs. 0.00</div>
+        <div class="text-xs text-green-400" id="kpiGrossTrend"></div>
+      </div>
+      <div class="dashboard-kpi-card glass-card p-5 relative overflow-hidden group hover:border-green-500 transition-colors">
+        <div class="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
+          <i class="fas fa-wallet text-5xl text-green-400"></i>
+        </div>
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider mb-2">Net Profit</div>
+        <div class="text-2xl font-bold text-white mb-1" id="kpiNetProfit">Rs. 0.00</div>
+        <div class="text-xs text-gray-500">After COGS & Expenses</div>
+      </div>
+      <div class="dashboard-kpi-card glass-card p-5 relative overflow-hidden group hover:border-blue-500 transition-colors">
+        <div class="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
+          <i class="fas fa-receipt text-5xl text-blue-400"></i>
+        </div>
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider mb-2">Total Transactions</div>
+        <div class="text-2xl font-bold text-white mb-1" id="kpiTransactions">0</div>
+        <div class="text-xs text-gray-500">Completed Receipts</div>
+      </div>
+      <div class="dashboard-kpi-card glass-card p-5 relative overflow-hidden group hover:border-pink-500 transition-colors">
+        <div class="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
+          <i class="fas fa-shopping-basket text-5xl text-pink-400"></i>
+        </div>
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider mb-2">Avg Basket Value</div>
+        <div class="text-2xl font-bold text-white mb-1" id="kpiAvgBasket">Rs. 0.00</div>
+        <div class="text-xs text-gray-500">Per Transaction</div>
+      </div>
+    </div>
+
+    <!-- Charts Section -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+      <!-- Sales Chart -->
+      <div class="glass-card lg:col-span-2 p-4 flex flex-col">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-sm font-semibold text-gray-300"><i class="fas fa-chart-area mr-2 text-indigo-400"></i> Revenue Trend</h3>
+          <div class="flex bg-gray-800 rounded p-1" id="chartPeriodToggles">
+            <button class="px-3 py-1 text-xs rounded font-medium text-gray-400 hover:text-white hover:bg-gray-700 transition-colors" data-period="hourly" onclick="switchChartPeriod('hourly')">Hourly</button>
+            <button class="px-3 py-1 text-xs rounded font-medium bg-indigo-600 text-white shadow" data-period="daily" onclick="switchChartPeriod('daily')">Daily</button>
+            <button class="px-3 py-1 text-xs rounded font-medium text-gray-400 hover:text-white hover:bg-gray-700 transition-colors" data-period="monthly" onclick="switchChartPeriod('monthly')">Monthly</button>
+          </div>
+        </div>
+        <div id="salesChart" style="height: 300px; width: 100%; min-height: 300px;"></div>
+      </div>
+      <!-- Payment Methods Donut -->
+      <div class="glass-card p-4 flex flex-col">
+        <h3 class="text-sm font-semibold text-gray-300 mb-4"><i class="fas fa-chart-pie mr-2 text-pink-400"></i> Payment Methods</h3>
+        <div id="paymentChart" style="height: 300px; width: 100%; min-height: 300px; display: flex; align-items: center; justify-content: center;"></div>
+      </div>
+    </div>
+
+    <!-- Detailed Reports Tabs -->
+    <div class="report-tabs mb-4" style="border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0;">
+      <button class="report-tab active" id="tabAdvSales" onclick="switchAdvancedReportTab('sales')" style="margin-bottom: -1px; border-bottom: 2px solid transparent;"><i class="fas fa-tags"></i> Sales Data</button>
+      <button class="report-tab" id="tabAdvInventory" onclick="switchAdvancedReportTab('inventory')" style="margin-bottom: -1px; border-bottom: 2px solid transparent;"><i class="fas fa-boxes"></i> Inventory & Stock</button>
+      <button class="report-tab" id="tabAdvPnl" onclick="switchAdvancedReportTab('pnl')" style="margin-bottom: -1px; border-bottom: 2px solid transparent;"><i class="fas fa-balance-scale"></i> Profit & Loss</button>
+      <button class="report-tab" id="tabAdvCustomers" onclick="switchAdvancedReportTab('customers')" style="margin-bottom: -1px; border-bottom: 2px solid transparent;"><i class="fas fa-users"></i> Top Customers</button>
+    </div>
+
+    <!-- Table Container -->
+    <div id="advancedReportContent" class="glass-card p-0 overflow-hidden" style="min-height: 400px;">
+      <!-- Dynamic table content injected here -->
+      <div class="p-6 text-center text-gray-400"><i class="fas fa-spinner fa-spin text-2xl mb-3 text-indigo-400"></i><br>Loading Report Data...</div>
+    </div>
+  </div>
+
+  <!-- ============ BRANCHES PAGE ============ -->
+  <div id="pageBranches" class="page-content" style="display:none">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-store"></i> Branches & Location Management</h2>
+        <p class="page-subtitle">Add/edit branch locations and view stock transfer operations</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn secondary" onclick="openStockTransferModal()"><i class="fas fa-exchange-alt"></i> Transfer Stock</button>
+        <button class="action-btn primary" onclick="openBranchModal()"><i class="fas fa-plus"></i> Add Branch</button>
+      </div>
+    </div>
+    
+    <div class="report-tabs mb-6">
+      <button class="report-tab active" id="btnBranchListTab" onclick="switchBranchTab('list')"><i class="fas fa-list"></i> Branch Directory</button>
+      <button class="report-tab" id="btnBranchTransferTab" onclick="switchBranchTab('history')"><i class="fas fa-history"></i> Stock Transfer History</button>
+    </div>
+
+    <!-- Branch Directory Tab Content -->
+    <div id="branchDirectorySection" class="table-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Branch Code</th><th>Branch Name</th><th>Contact No</th><th>Address</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="branchTableBody">
+          <!-- Populated dynamically -->
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Stock Transfer History Tab Content -->
+    <div id="branchTransferSection" class="table-wrapper" style="display:none">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Transfer No</th><th>Source Branch</th><th>Destination Branch</th><th>Date & Time</th><th>Total Items</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="transferHistoryBody">
+          <!-- Populated dynamically -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ USERS PAGE ============ -->
+  <div id="pageUsers" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-user-shield"></i> User Management</h2>
+        <p class="page-subtitle">Manage system users and access roles</p>
+      </div>
+      <div class="page-actions">
+        <button class="action-btn secondary" onclick="openRoleModal()"><i class="fas fa-key"></i> Roles & Permissions</button>
+        <button class="action-btn primary" onclick="openUserModal()"><i class="fas fa-user-plus"></i> Add User</button>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>User</th>
+            <th>Username</th>
+            <th>Role</th>
+            <th>Branch</th>
+            <th>Status</th>
+            <th>Created</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="userBody"></tbody>
+      </table>
+    </div>
+    
+    <!-- Roles Section -->
+    <div class="page-header" style="margin-top: 2rem;">
+      <div>
+        <h2 class="page-title"><i class="fas fa-key"></i> System Roles</h2>
+        <p class="page-subtitle">Manage roles and their page permissions</p>
+      </div>
+    </div>
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Role Name</th>
+            <th>Permissions</th>
+            <th>Type</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="roleBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ============ SETTINGS PAGE ============ -->
+  <div id="pageSettings" class="page-content">
+    <div class="page-header">
+      <div>
+        <h2 class="page-title"><i class="fas fa-cogs"></i> System Settings</h2>
+        <p class="page-subtitle">Configure business profile, loyalty rules, tax and data backups</p>
+      </div>
+    </div>
+    
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <!-- Column 1: Business Profile Card -->
+      <div class="glass-card-sm p-6">
+        <h3 class="text-lg font-bold text-white mb-4 border-b border-gray-700 pb-2 flex items-center gap-2">
+          <i class="fas fa-store text-indigo-400"></i> Business Profile
+        </h3>
+        <div class="form-grid cols-1">
+          <div class="form-group">
+            <label>Store / Business Name</label>
+            <input type="text" id="settingStoreName" class="form-input" placeholder="e.g. SuperMart">
+          </div>
+          <div class="form-group">
+            <label>Contact Number</label>
+            <input type="text" id="settingStorePhone" class="form-input" placeholder="e.g. 011 2345678">
+          </div>
+          <div class="form-group">
+            <label>Email Address</label>
+            <input type="email" id="settingStoreEmail" class="form-input" placeholder="e.g. info@supermart.lk">
+          </div>
+          <div class="form-group">
+            <label>Store Address</label>
+            <input type="text" id="settingStoreAddress" class="form-input" placeholder="e.g. Colombo, Sri Lanka">
+          </div>
+          <div class="form-group">
+            <label>Default Tax Rate (%)</label>
+            <input type="number" id="settingStoreTax" class="form-input" value="0" min="0" max="100">
+          </div>
+          <div class="form-group">
+            <label>Store Logo Image</label>
+            <input type="file" id="settingStoreLogoFile" class="form-input" accept="image/*" onchange="previewStoreLogo(event)">
+            <div class="mt-2 flex items-center gap-2">
+              <img id="settingStoreLogoPreview" src="" style="max-height: 40px; display: none; border-radius: 4px; background: rgba(255,255,255,0.05); padding: 4px; object-fit: contain;">
+              <button id="btnRemoveLogo" class="action-btn danger sm" style="display: none; padding: 4px 8px; font-size: 10px;" onclick="removeStoreLogo()"><i class="fas fa-times"></i> Remove</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Receipt Footer Message</label>
+            <input type="text" id="settingReceiptFooter" class="form-input" placeholder="Thank you for shopping with us!">
+          </div>
+          <button class="action-btn primary mt-2 justify-center" onclick="saveBusinessSettings()"><i class="fas fa-save"></i> Save Business Settings</button>
+        </div>
+      </div>
+
+      <!-- Column 2: Advanced System Preferences -->
+      <div class="glass-card-sm p-6">
+        <h3 class="text-lg font-bold text-white mb-4 border-b border-gray-700 pb-2 flex items-center gap-2">
+          <i class="fas fa-sliders text-indigo-400"></i> Advanced Preferences
+        </h3>
+        <div class="form-grid cols-1">
+          <div class="form-group">
+            <label>Currency Symbol</label>
+            <input type="text" id="settingStoreCurrency" class="form-input" placeholder="e.g. Rs. or $">
+          </div>
+          <div class="form-group">
+            <label>Decimal Places</label>
+            <select id="settingStoreDecimals" class="form-input">
+              <option value="0">0 decimals (e.g. 500)</option>
+              <option value="2">2 decimals (e.g. 500.00)</option>
+              <option value="3">3 decimals (e.g. 500.000)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Sales Tax Model</label>
+            <select id="settingStoreTaxModel" class="form-input">
+              <option value="exclusive">Tax Exclusive (Added at Checkout)</option>
+              <option value="inclusive">Tax Inclusive (Included in Price)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Receipt Thermal Width</label>
+            <select id="settingReceiptWidth" class="form-input">
+              <option value="80mm">80mm (Standard Desktop)</option>
+              <option value="58mm">58mm (Mobile/Handheld)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Visual System Theme</label>
+            <select id="settingSystemTheme" class="form-input">
+              <option value="sapphire">Dark Sapphire (Default)</option>
+              <option value="emerald">Emerald Retail (Green)</option>
+              <option value="amber">Midnight Amber (Gold)</option>
+              <option value="ruby">Crimson Ruby (Red)</option>
+              <option value="violet">Violet Orchid (Purple)</option>
+              <option value="nordic">Nordic Frost (Cyan)</option>
+              <option value="cyberpunk">Cyberpunk Neon (Yellow/Glow)</option>
+              <option value="light">Classic Light (Slate)</option>
+            </select>
+          </div>
+          <div class="form-group flex items-center gap-2 mt-2">
+            <input type="checkbox" id="settingAutoPrint" class="w-4 h-4 rounded border-gray-700 bg-gray-800 text-indigo-600 focus:ring-indigo-500">
+            <label for="settingAutoPrint" class="text-xs text-gray-300 cursor-pointer">Auto-trigger print popup on checkout</label>
+          </div>
+          <div class="form-group flex items-center gap-2 mt-2">
+            <input type="checkbox" id="settingAllowOverselling" class="w-4 h-4 rounded border-gray-700 bg-gray-800 text-indigo-600 focus:ring-indigo-500">
+            <label for="settingAllowOverselling" class="text-xs text-gray-300 cursor-pointer">Allow Overselling (Negative Stock)</label>
+          </div>
+          <div class="form-group mt-1">
+            <label>Global Low Stock Threshold</label>
+            <input type="number" id="settingGlobalLowStock" class="form-input" min="0" value="10">
+          </div>
+          <button class="action-btn primary mt-2 justify-center" onclick="saveAdvancedSettings()"><i class="fas fa-save"></i> Save Advanced Settings</button>
+        </div>
+      </div>
+
+      <!-- Column 3: Loyalty Rules & Database Management -->
+      <div class="flex flex-col gap-6">
+        <!-- Loyalty Config Card -->
+        <div class="glass-card-sm p-6">
+          <h3 class="text-lg font-bold text-white mb-4 border-b border-gray-700 pb-2 flex items-center gap-2">
+            <i class="fas fa-award text-indigo-400"></i> Loyalty Configuration
+          </h3>
+          <div class="form-grid cols-1">
+            <div class="form-group">
+              <label>Earn 1 point per unit cash spent</label>
+              <input type="number" id="settingLoyaltyEarn" class="form-input" min="1">
+            </div>
+            <div class="form-group">
+              <label>1 point value (in cash)</label>
+              <input type="number" id="settingLoyaltyRedeem" class="form-input" min="0.1" step="0.1">
+            </div>
+            <button class="action-btn primary mt-2 justify-center" onclick="saveLoyaltySettings()"><i class="fas fa-save"></i> Save Loyalty Config</button>
+          </div>
+        </div>
+
+        <!-- Sales Notifications Config Card -->
+        <div class="glass-card-sm p-6">
+          <h3 class="text-lg font-bold text-white mb-4 border-b border-gray-700 pb-2 flex items-center gap-2">
+            <i class="fas fa-bell text-indigo-400"></i> Sales Notifications
+          </h3>
+          <div class="form-grid cols-1">
+            <div class="form-group flex items-center gap-2">
+              <input type="checkbox" id="settingNotifyEmail" class="w-4 h-4 rounded border-gray-700 bg-gray-800 text-indigo-600 focus:ring-indigo-500">
+              <label for="settingNotifyEmail" class="text-xs text-gray-300 cursor-pointer">Enable Email Notifications</label>
+            </div>
+            <div class="form-group">
+              <label>Default Sender Email</label>
+              <input type="email" id="settingNotifySenderEmail" class="form-input" placeholder="receipts@supermart.lk">
+            </div>
+            <div class="form-group">
+              <label>BCC Admin Email (Copy)</label>
+              <input type="email" id="settingNotifyBccEmail" class="form-input" placeholder="admin@supermart.lk">
+            </div>
+
+            <div class="form-group flex items-center gap-2 mt-2">
+              <input type="checkbox" id="settingNotifyWhatsApp" class="w-4 h-4 rounded border-gray-700 bg-gray-800 text-indigo-600 focus:ring-indigo-500">
+              <label for="settingNotifyWhatsApp" class="text-xs text-gray-300 cursor-pointer">Enable WhatsApp Notifications</label>
+            </div>
+
+            <div class="form-group flex items-center gap-2 mt-2">
+              <input type="checkbox" id="settingNotifySms" class="w-4 h-4 rounded border-gray-700 bg-gray-800 text-indigo-600 focus:ring-indigo-500">
+              <label for="settingNotifySms" class="text-xs text-gray-300 cursor-pointer">Enable SMS API Notifications</label>
+            </div>
+            <div class="form-group">
+              <label>SMS Gateway URL</label>
+              <input type="text" id="settingNotifySmsGateway" class="form-input" placeholder="https://api.smsalert.lk/v1/send">
+            </div>
+            <div class="form-group">
+              <label>SMS API Key / Token</label>
+              <input type="password" id="settingNotifySmsApiKey" class="form-input" placeholder="••••••••••••••••">
+            </div>
+            
+            <button class="action-btn primary mt-2 justify-center" onclick="saveNotificationSettings()"><i class="fas fa-save"></i> Save Notification Prefs</button>
+          </div>
+        </div>
+
+        <!-- Database Backup & Maintenance -->
+        <div class="glass-card-sm p-6">
+          <h3 class="text-lg font-bold text-white mb-4 border-b border-gray-700 pb-2 flex items-center gap-2">
+            <i class="fas fa-database text-indigo-400"></i> Database & Backup Management
+          </h3>
+          <p class="text-xs text-gray-400 mb-4">Export all database data to a JSON file or restore it from an existing backup.</p>
+          <div class="flex flex-col gap-3">
+            <button class="action-btn secondary justify-center" onclick="exportDatabase()"><i class="fas fa-download"></i> Export Data Backup (JSON)</button>
+            <div class="border border-dashed border-gray-700 rounded-lg p-3 text-center">
+              <label class="text-xs text-gray-400 cursor-pointer block">
+                <span class="text-indigo-400 hover:underline"><i class="fas fa-upload mr-1"></i> Upload JSON to Restore Backup</span>
+                <input type="file" id="importFile" class="hidden" accept=".json" onchange="importDatabase(event)">
+              </label>
+            </div>
+            <button class="action-btn primary justify-center" onclick="injectDemoDataset()"><i class="fas fa-magic"></i> Load Demo Test Dataset</button>
+            <button class="action-btn danger justify-center mt-1" onclick="wipeDatabase()"><i class="fas fa-trash-alt"></i> Wipe All Data (Factory Reset)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ MODALS ============ -->
+  <!-- Payment Modal -->
+  <div id="paymentModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3><i class="fas fa-credit-card"></i> Payment</h3>
+        <button class="modal-close" onclick="closeModal('paymentModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="payment-total">
+          <span>Total Amount</span>
+          <span id="payModalTotal" class="payment-amount">Rs. 0.00</span>
+        </div>
+        <div class="payment-methods">
+          <button class="pm-btn active" data-method="cash" onclick="selectPayMethod('cash',this)"><i class="fas fa-money-bill-wave"></i> Cash</button>
+          <button class="pm-btn" data-method="card" onclick="selectPayMethod('card',this)"><i class="fas fa-credit-card"></i> Card</button>
+          <button class="pm-btn" data-method="mobile" onclick="selectPayMethod('mobile',this)"><i class="fas fa-qrcode"></i> Mobile</button>
+          <button class="pm-btn" data-method="loyalty" onclick="selectPayMethod('loyalty',this)"><i class="fas fa-star"></i> Loyalty</button>
+          <button class="pm-btn" data-method="credit" onclick="selectPayMethod('credit',this)"><i class="fas fa-handshake"></i> Credit</button>
+        </div>
+        <div id="cashPaySection">
+          <div class="pay-input-group">
+            <label>Cash Received</label>
+            <input type="number" id="cashReceived" class="pay-input" placeholder="0.00" oninput="calcChange()">
+          </div>
+          <div class="change-display" id="changeDisplay">
+            <span>Change:</span><span id="changeAmount">Rs. 0.00</span>
+          </div>
+          <div class="quick-cash" id="quickCash"></div>
+        </div>
+        <div id="cardPaySection" style="display:none">
+          <div class="pay-input-group">
+            <label>Card Last 4 Digits (optional)</label>
+            <input type="text" id="cardLast4" class="pay-input" placeholder="1234" maxlength="4">
+          </div>
+        </div>
+        <div id="mobilePaySection" style="display:none">
+          <div class="pay-input-group">
+            <label>Reference Number</label>
+            <input type="text" id="mobileRef" class="pay-input" placeholder="Transaction reference">
+          </div>
+        </div>
+        <div id="loyaltyPaySection" style="display:none">
+          <p class="loyalty-info" id="loyaltyPayInfo">Select a loyalty customer from the cart to use points.</p>
+        </div>
+        <div id="creditPaySection" style="display:none">
+          <div class="p-4 rounded-xl bg-red-900 bg-opacity-25 border border-red-500 border-opacity-30 text-center">
+            <i class="fas fa-exclamation-circle text-red-400 text-2xl mb-2"></i>
+            <p class="text-xs text-gray-300"><strong>CREDIT SALE:</strong> Total bill will be registered under the selected customer's account as outstanding credit (due balance).</p>
+            <p class="text-xs text-red-400 mt-2 font-bold">A registered customer MUST be selected in the cart before completing checkout.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('paymentModal')">Cancel</button>
+        <button class="action-btn primary" onclick="processPayment()" id="processPayBtn"><i class="fas fa-check"></i> Complete Sale</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Product Modal -->
+  <div id="productModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3 id="productModalTitle"><i class="fas fa-box"></i> Add Product</h3>
+        <button class="modal-close" onclick="closeModal('productModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editProductId">
+        <div class="form-grid">
+          <div class="form-group"><label>Product Name *</label><input type="text" id="prodName" class="form-input" required></div>
+          <div class="form-group"><label>Barcode / SKU *</label><input type="text" id="prodBarcode" class="form-input" required></div>
+          <div class="form-group"><label>Product Type</label>
+            <select id="prodType" class="form-input">
+              <option value="physical">Physical Product (Tracks Stock)</option>
+              <option value="service">Service / Non-inventory (N/A Stock)</option>
+              <option value="combo">Combo Product (Pack of items)</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Unit</label>
+            <select id="prodUnit" class="form-input">
+              <option value="pcs">Pieces (pcs)</option>
+              <option value="kg">Kilograms (kg)</option>
+              <option value="g">Grams (g)</option>
+              <option value="L">Liters (L)</option>
+              <option value="ml">Milliliters (ml)</option>
+              <option value="pack">Pack</option>
+              <option value="m">Meters (m)</option>
+              <option value="trip">Trip / Visit</option>
+              <option value="service">Service</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Category</label><select id="prodCategory" class="form-input"></select></div>
+          <div class="form-group"><label>Supplier</label><select id="prodSupplier" class="form-input"></select></div>
+          <div class="form-group"><label>Cost Price (Rs.)</label><input type="number" id="prodCost" class="form-input" step="0.01"></div>
+          <div class="form-group"><label>Selling Price (Rs.) *</label><input type="number" id="prodPrice" class="form-input" step="0.01" required></div>
+          <div class="form-group"><label>Wholesale Price (Rs.)</label><input type="number" id="prodWholesale" class="form-input" step="0.01"></div>
+          <div class="form-group"><label>Tax Rate (%)</label><input type="number" id="prodTax" class="form-input" value="0" step="0.01"></div>
+          <div class="form-group"><label>Stock Quantity</label><input type="number" id="prodStock" class="form-input" value="0"></div>
+          <div class="form-group"><label>Reorder Level</label><input type="number" id="prodReorder" class="form-input" value="10"></div>
+          <div class="form-group"><label>Batch Number</label><input type="text" id="prodBatch" class="form-input"></div>
+          <div class="form-group"><label>Expiry Date</label><input type="date" id="prodExpiry" class="form-input"></div>
+          
+          <!-- Promotion Settings -->
+          <div class="form-group" style="grid-column: span 2; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 10px; margin-top: 5px;">
+            <label style="color: #818cf8;"><i class="fas fa-tags"></i> Promotion Settings</label>
+          </div>
+          <div class="form-group"><label>Promotional Price (Rs.)</label><input type="number" id="prodPromoPrice" class="form-input" step="0.01" placeholder="Leave empty for no promo"></div>
+          <div class="form-group"><label>Promo Start Date</label><input type="date" id="prodPromoStart" class="form-input"></div>
+          <div class="form-group"><label>Promo End Date</label><input type="date" id="prodPromoEnd" class="form-input"></div>
+        </div>
+        
+        <!-- Combo Configuration Section -->
+        <div id="comboConfigSection" style="display:none; margin-top: 15px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 15px;">
+          <h4 style="font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.8); margin-bottom: 10px;"><i class="fas fa-layer-group text-indigo-400"></i> Combo Pack Items</h4>
+          <div style="display: flex; gap: 8px; margin-bottom: 12px; align-items: center;">
+            <select id="comboItemSelect" class="form-input" style="flex: 2; height: 38px;"></select>
+            <input type="number" id="comboItemQty" class="form-input" placeholder="Qty" style="flex: 1; height: 38px;" min="0.001" step="any">
+            <button class="action-btn primary sm" onclick="addComboItemRow()" style="height: 38px; padding: 0 16px;"><i class="fas fa-plus"></i> Add</button>
+          </div>
+          <div class="table-wrapper" style="border-radius: 8px; margin-top: 8px;">
+            <table class="data-table" style="font-size: 12px; width: 100%;">
+              <thead>
+                <tr>
+                  <th style="padding: 8px 12px;">Item Name</th>
+                  <th style="padding: 8px 12px;">Quantity</th>
+                  <th style="padding: 8px 12px;" class="text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="comboItemsTableBody">
+                <!-- Rendered dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('productModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveProduct()"><i class="fas fa-save"></i> Save Product</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category Modal -->
+  <div id="categoryModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fas fa-tags"></i> Categories</h3>
+        <button class="modal-close" onclick="closeModal('categoryModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="add-inline">
+          <input type="text" id="newCatName" class="form-input" placeholder="New category name">
+          <button class="action-btn primary sm" onclick="addCategory()"><i class="fas fa-plus"></i></button>
+        </div>
+        <div id="categoryList" class="item-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Supplier Modal (Now supports edit/create fully) -->
+  <div id="supplierModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="supplierModalTitle"><i class="fas fa-truck"></i> Add Supplier</h3>
+        <button class="modal-close" onclick="closeModal('supplierModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editSupplierId">
+        <div class="form-grid cols-1">
+          <div class="form-group"><label>Name *</label><input type="text" id="supName" class="form-input" required></div>
+          <div class="form-group"><label>Contact *</label><input type="text" id="supContact" class="form-input" required></div>
+          <div class="form-group"><label>Email</label><input type="email" id="supEmail" class="form-input"></div>
+          <div class="form-group"><label>Address</label><input type="text" id="supAddress" class="form-input"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('supplierModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveSupplier()"><i class="fas fa-save"></i> Save Supplier</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Customer Modal -->
+  <div id="customerModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="customerModalTitle"><i class="fas fa-user-plus"></i> Add Customer</h3>
+        <button class="modal-close" onclick="closeModal('customerModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editCustomerId">
+        <div class="form-grid cols-1">
+          <div class="form-group"><label>Full Name *</label><input type="text" id="custName" class="form-input"></div>
+          <div class="form-group"><label>Phone Number *</label><input type="text" id="custPhone" class="form-input"></div>
+          <div class="form-group"><label>Tier</label>
+            <select id="custTier" class="form-input">
+              <option value="standard">Standard</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="platinum">Platinum</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('customerModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveCustomer()"><i class="fas fa-save"></i> Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- User Modal -->
+  <div id="userModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="userModalTitle"><i class="fas fa-user-plus"></i> Add User</h3>
+        <button class="modal-close" onclick="closeModal('userModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editUserId">
+        <div class="form-grid cols-1">
+          <div class="form-group"><label>Full Name *</label><input type="text" id="userName" class="form-input"></div>
+          <div class="form-group"><label>Username *</label><input type="text" id="userUsername" class="form-input"></div>
+          <div class="form-group"><label>Password *</label><input type="password" id="userPassword" class="form-input"></div>
+          <div class="form-group">
+            <label>Role *</label>
+            <select id="userRole" class="form-input">
+              <!-- Dynamically populated -->
+            </select>
+          </div>
+          <div class="form-group" id="userBranchGroup">
+            <label>Assigned Branch *</label>
+            <select id="userBranch" class="form-input"></select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('userModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveUser()"><i class="fas fa-save"></i> Save</button>
+      </div>
+    </div>
+  </div>
+  <!-- Role Modal -->
+  <div id="roleModal" class="modal-overlay" style="display:none">
+    <div class="modal-box" style="max-width: 600px;">
+      <div class="modal-header">
+        <h3 id="roleModalTitle"><i class="fas fa-key"></i> Manage Role</h3>
+        <button class="modal-close" onclick="closeModal('roleModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editRoleId">
+        <div class="form-group" style="margin-bottom: 1rem;">
+          <label>Role Name *</label>
+          <input type="text" id="roleName" class="form-input" placeholder="e.g. Inventory Manager">
+        </div>
+        <div class="form-group">
+          <label>Permissions (Pages Access) *</label>
+          <div class="grid grid-cols-2 gap-2 mt-2" id="rolePermissionsGrid" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-top: 0.5rem;">
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="billing"> Billing</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="sales"> Sales</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="inventory"> Inventory</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="branches"> Branches</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="purchases"> Purchases</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="accounts"> Accounts</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="expenses"> Expenses</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="suppliers"> Suppliers</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="customers"> Customers</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="reports"> Reports</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="users"> Users</label>
+            <label style="display: flex; align-items: center; gap: 0.5rem;"><input type="checkbox" value="settings"> Settings</label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between;">
+        <button class="action-btn delete" id="btnDeleteRole" onclick="deleteRole()" style="display:none; background: #e53e3e; color: white; padding: 0.5rem 1rem; border-radius: 4px;"><i class="fas fa-trash"></i> Delete Role</button>
+        <div style="display: flex; gap: 0.5rem; margin-left: auto;">
+          <button class="action-btn secondary" onclick="closeModal('roleModal')">Cancel</button>
+          <button class="action-btn primary" onclick="saveRole()"><i class="fas fa-save"></i> Save Role</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Held Bills Modal -->
+  <div id="heldBillsModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fas fa-pause-circle"></i> Held Bills</h3>
+        <button class="modal-close" onclick="closeModal('heldBillsModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="heldBillsList" class="item-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Receipt Modal -->
+  <div id="receiptModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fas fa-receipt"></i> Sale Complete</h3>
+        <button class="modal-close" onclick="closeModal('receiptModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="receiptContent" class="receipt"></div>
+      </div>
+      <div class="modal-footer flex flex-wrap gap-2 justify-between w-full">
+        <div class="flex gap-2">
+          <button class="action-btn secondary sm" style="background: rgba(37, 211, 102, 0.15); border-color: rgba(37, 211, 102, 0.3); color: #25D366;" onclick="triggerReceiptNotification('whatsapp')"><i class="fab fa-whatsapp"></i> WhatsApp</button>
+          <button class="action-btn secondary sm" style="background: rgba(59, 130, 246, 0.15); border-color: rgba(59, 130, 246, 0.3); color: #60a5fa;" onclick="triggerReceiptNotification('sms')"><i class="fas fa-comment-sms"></i> SMS</button>
+          <button class="action-btn secondary sm" style="background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.3); color: #f87171;" onclick="triggerReceiptNotification('email')"><i class="fas fa-envelope"></i> Email</button>
+        </div>
+        <div class="flex gap-2">
+          <button class="action-btn primary" onclick="printReceipt()"><i class="fas fa-print"></i> Print Receipt</button>
+          <button class="action-btn secondary" onclick="closeModal('receiptModal')">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Purchase Modal (Creating PO / GRN) -->
+  <div id="purchaseModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-xl">
+      <div class="modal-header">
+        <h3 id="purchaseModalTitle"><i class="fas fa-file-invoice"></i> New Purchase Order</h3>
+        <button class="modal-close" onclick="closeModal('purchaseModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editPurchaseId">
+        <div class="form-grid">
+          <div class="form-group"><label>Supplier *</label><select id="purchaseSupplier" class="form-input" required></select></div>
+          <div class="form-group"><label>PO Number</label><input type="text" id="purchaseNo" class="form-input" readonly></div>
+          <div class="form-group"><label>Receive into Branch *</label><select id="purchaseBranch" class="form-input" required></select></div>
+          <div class="form-group">
+            <label>Status</label>
+            <select id="purchaseStatus" class="form-input">
+              <option value="pending">Pending (Draft)</option>
+              <option value="received">Received (Updates Inventory Stock)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid mt-4">
+          <div class="form-group">
+            <label>Payment Method *</label>
+            <select id="purchasePaymentMethod" class="form-input" onchange="togglePurchaseAccountSelect()">
+              <option value="cash">Cash Payment (Immediate)</option>
+              <option value="credit">Credit / Payable (Outstanding)</option>
+            </select>
+          </div>
+          <div class="form-group" id="purchaseAccountGroup">
+            <label>Paid From Account *</label>
+            <select id="purchaseAccount" class="form-input"></select>
+          </div>
+        </div>
+
+        <h4 class="text-sm font-semibold text-gray-300 mt-6 mb-2 border-b border-gray-700 pb-1"><i class="fas fa-cart-plus"></i> Add Products to Bill</h4>
+        <div class="flex flex-row items-end gap-3 flex-wrap md:flex-nowrap mb-4">
+          <div class="form-group flex-1" style="min-width: 320px; position: relative;">
+            <label>Product *</label>
+            <input type="text" id="poProductSearch" class="form-input w-full" placeholder="Search and select product..." autocomplete="off" style="height: 38px;">
+            <input type="hidden" id="poProductItem" value="">
+            <div id="poProductDropdown" class="custom-select-dropdown w-full" style="display: none; position: absolute; top: 100%; left: 0; right: 0;"></div>
+          </div>
+          <div class="form-group" style="width: 160px;">
+            <label>Unit Cost (Rs.) *</label>
+            <input type="number" id="poCostPrice" class="form-input w-full" placeholder="0.00" step="0.01">
+          </div>
+          <div class="form-group" style="width: 120px;">
+            <label>Quantity *</label>
+            <input type="number" id="poQuantity" class="form-input w-full" value="1" min="0.001" step="any">
+          </div>
+          <button class="action-btn primary" onclick="addPoItem()" style="height: 40px; padding: 0 20px; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <i class="fas fa-plus"></i> Add Item
+          </button>
+        </div>
+
+        <h4 class="text-sm font-semibold text-gray-300 mt-6 mb-2"><i class="fas fa-list"></i> Itemized List</h4>
+        <div class="table-wrapper max-h-60 overflow-y-auto">
+          <table class="data-table">
+            <thead>
+              <tr><th>Product</th><th>Cost Price</th><th>Quantity</th><th>Total</th><th></th></tr>
+            </thead>
+            <tbody id="poItemsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="payment-total mt-4">
+          <span>Grand Total Cost</span>
+          <span id="poTotalCost" class="payment-amount">Rs. 0.00</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('purchaseModal')">Cancel</button>
+        <button class="action-btn primary" onclick="savePurchase()"><i class="fas fa-save"></i> Save Bill</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Purchase Details Modal -->
+  <div id="purchaseDetailsModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-xl">
+      <div class="modal-header">
+        <h3><i class="fas fa-file-invoice-dollar"></i> Purchase Order Details</h3>
+        <button class="modal-close" onclick="closeModal('purchaseDetailsModal')">&times;</button>
+      </div>
+      <div class="modal-body" id="poDetailsContent">
+        <!-- Will be populated dynamically -->
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('purchaseDetailsModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Account Modal -->
+  <!-- Chart of Accounts Modal -->
+  <div id="coaModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="coaModalTitle"><i class="fas fa-plus-circle"></i> Add Account</h3>
+        <button class="modal-close" onclick="closeModal('coaModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editCoaId">
+        <div class="form-grid cols-2">
+          <div class="form-group"><label>Account Code *</label><input type="text" id="coaCode" class="form-input" placeholder="e.g. 1000" required></div>
+          <div class="form-group">
+            <label>Account Type *</label>
+            <select id="coaType" class="form-input">
+              <option value="Asset">Asset</option>
+              <option value="Liability">Liability</option>
+              <option value="Equity">Equity</option>
+              <option value="Revenue">Revenue</option>
+              <option value="Expense">Expense</option>
+            </select>
+          </div>
+          <div class="form-group col-span-2"><label>Account Name *</label><input type="text" id="coaName" class="form-input" placeholder="e.g. Cash in Hand" required></div>
+          <div class="form-group col-span-2"><label>Description</label><input type="text" id="coaDesc" class="form-input"></div>
+          <div class="form-group">
+            <label>Currency</label>
+            <select id="coaCurrency" class="form-input"></select>
+          </div>
+          <div class="form-group pt-6">
+            <label class="flex items-center gap-2 cursor-pointer text-white">
+              <input type="checkbox" id="coaActive" checked class="form-checkbox">
+              <span>Account is Active</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('coaModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveCoA()"><i class="fas fa-save"></i> Save Account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Journal Entry Modal -->
+  <div id="journalModal" class="modal-overlay" style="display:none">
+    <div class="modal-box" style="max-width: 800px;">
+      <div class="modal-header">
+        <h3><i class="fas fa-book"></i> Post Manual Journal Entry</h3>
+        <button class="modal-close" onclick="closeModal('journalModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid cols-2 mb-4">
+          <div class="form-group"><label>Reference No *</label><input type="text" id="journalRef" class="form-input" placeholder="e.g. JV-001" required></div>
+          <div class="form-group"><label>Date *</label><input type="date" id="journalDate" class="form-input" required></div>
+          <div class="form-group col-span-2"><label>Description / Narration *</label><input type="text" id="journalDesc" class="form-input" required></div>
+        </div>
+
+        <div class="glass-card-sm p-4 mb-4">
+          <h4 class="text-sm font-bold text-white mb-2">Journal Lines</h4>
+          <div class="table-wrapper m-0 rounded-none border-0" style="overflow: visible;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width: 45%">Account</th>
+                  <th style="width: 22%">Debit (DR)</th>
+                  <th style="width: 22%">Credit (CR)</th>
+                  <th style="width: 11%">Action</th>
+                </tr>
+              </thead>
+              <tbody id="journalLinesBody">
+              </tbody>
+              <tfoot>
+                <tr class="bg-gray-800">
+                  <td class="text-right font-bold text-white">Total:</td>
+                  <td class="font-mono text-green-400 font-bold" id="journalTotalDr">0.00</td>
+                  <td class="font-mono text-red-400 font-bold" id="journalTotalCr">0.00</td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <button class="action-btn secondary mt-3 text-xs py-1 px-3" onclick="addJournalLine()"><i class="fas fa-plus"></i> Add Line</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('journalModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveManualJournal()"><i class="fas fa-check"></i> Post Journal</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Currency Management Modal -->
+  <div id="currencyModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3><i class="fas fa-money-bill-wave"></i> Manage Currencies</h3>
+        <button class="modal-close" onclick="closeModal('currencyModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid cols-4 mb-4 items-end bg-gray-800 p-4 rounded-lg">
+          <div class="form-group mb-0"><label>Code</label><input type="text" id="newCurrCode" class="form-input" placeholder="e.g. USD"></div>
+          <div class="form-group mb-0"><label>Name</label><input type="text" id="newCurrName" class="form-input" placeholder="e.g. US Dollar"></div>
+          <div class="form-group mb-0"><label>Symbol</label><input type="text" id="newCurrSymbol" class="form-input" placeholder="e.g. $"></div>
+          <div class="form-group mb-0 flex gap-2 items-end">
+            <div class="flex-grow"><label>Rate to Base</label><input type="number" id="newCurrRate" class="form-input" placeholder="e.g. 300.0"></div>
+            <button class="action-btn primary" onclick="addCurrency()">Add</button>
+          </div>
+        </div>
+        <div class="table-wrapper m-0">
+          <table class="data-table">
+            <thead>
+              <tr><th>Code</th><th>Name</th><th>Symbol</th><th class="text-right">Exchange Rate</th><th class="text-center">Status</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="currencyListBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('currencyModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recurring Entries Modal -->
+  <div id="recurringModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-lg" style="max-width: 900px">
+      <div class="modal-header">
+        <h3><i class="fas fa-redo"></i> Recurring Journal Entries</h3>
+        <button class="modal-close" onclick="closeModal('recurringModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid cols-3 mb-4 bg-gray-800 p-4 rounded-lg">
+          <div class="form-group"><label>Title (e.g. Monthly Rent)</label><input type="text" id="recTitle" class="form-input"></div>
+          <div class="form-group"><label>Amount</label><input type="number" id="recAmount" class="form-input" min="0.01" step="0.01"></div>
+          <div class="form-group">
+            <label>Frequency</label>
+            <select id="recFrequency" class="form-input">
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly" selected>Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="annually">Annually</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Debit Account (DR)</label><select id="recDrAccount" class="form-input"></select></div>
+          <div class="form-group"><label>Credit Account (CR)</label><select id="recCrAccount" class="form-input"></select></div>
+          <div class="form-group flex flex-col justify-between">
+            <label>Next Run Date</label>
+            <div class="flex gap-2">
+              <input type="date" id="recNextRun" class="form-input flex-grow">
+              <button class="action-btn primary" onclick="addRecurringEntry()">Add</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrapper m-0">
+          <table class="data-table">
+            <thead>
+              <tr><th>Title</th><th>Amount</th><th>Frequency</th><th>Next Run</th><th>Debit Account</th><th>Credit Account</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="recurringListBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('recurringModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pay Purchase Bill Modal -->
+  <div id="payPurchaseBillModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fas fa-hand-holding-dollar"></i> Pay Supplier Bill</h3>
+        <button class="modal-close" onclick="closeModal('payPurchaseBillModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="payPurchaseId">
+        <div class="glass-card-sm p-4 mb-4">
+          <div class="flex justify-between mb-2">
+            <span class="text-xs text-gray-400">PO Number:</span>
+            <span class="text-sm font-bold text-white" id="payPoNo">PO-XXXXXX</span>
+          </div>
+          <div class="flex justify-between mb-2">
+            <span class="text-xs text-gray-400">Total Bill:</span>
+            <span class="text-sm font-bold text-white" id="payPoTotal">Rs. 0.00</span>
+          </div>
+          <div class="flex justify-between mb-2">
+            <span class="text-xs text-gray-400">Remaining Due:</span>
+            <span class="text-sm font-bold text-red-400" id="payPoDue">Rs. 0.00</span>
+          </div>
+        </div>
+        <div class="form-grid cols-1">
+          <div class="form-group">
+            <label>Paid From Account *</label>
+            <select id="payPoAccount" class="form-input"></select>
+          </div>
+          <div class="form-group">
+            <label>Amount to Pay (Rs.) *</label>
+            <input type="number" id="payPoAmount" class="form-input" min="0.01" step="0.01" required>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('payPurchaseBillModal')">Cancel</button>
+        <button class="action-btn primary" onclick="savePurchasePayment()"><i class="fas fa-check"></i> Submit Payment</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pay Customer Credit Modal -->
+  <div id="payCustomerCreditModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3><i class="fas fa-hand-holding-dollar"></i> Pay Outstanding Credit Debt</h3>
+        <button class="modal-close" onclick="closeModal('payCustomerCreditModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="payCustomerId">
+        <div class="glass-card-sm p-4 mb-4">
+          <div class="flex justify-between mb-2">
+            <span class="text-xs text-gray-400">Customer Name:</span>
+            <span class="text-sm font-bold text-white" id="payCustName">John Doe</span>
+          </div>
+          <div class="flex justify-between mb-2">
+            <span class="text-xs text-gray-400">Outstanding Due:</span>
+            <span class="text-sm font-bold text-red-400" id="payCustDue">Rs. 0.00</span>
+          </div>
+        </div>
+        <div class="form-grid cols-1">
+          <div class="form-group">
+            <label>Payment Destination Account *</label>
+            <select id="payCustAccount" class="form-input"></select>
+          </div>
+          <div class="form-group">
+            <label>Amount Paid (Rs.) *</label>
+            <input type="number" id="payCustAmount" class="form-input" min="0.01" step="0.01" required>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('payCustomerCreditModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveCustomerCreditPayment()"><i class="fas fa-check"></i> Submit Payment</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Expense Modal -->
+  <div id="expenseModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="expenseModalTitle"><i class="fas fa-money-bill-wave"></i> Record Expense</h3>
+        <button class="modal-close" onclick="closeModal('expenseModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editExpenseId">
+        <div class="form-group mb-4">
+          <label>Category *</label>
+          <select id="expCategory" class="form-input" required>
+            <option value="Rent">Rent</option>
+            <option value="Utilities">Electricity / Water Utilities</option>
+            <option value="Salaries">Salaries / Wages</option>
+            <option value="Marketing">Marketing / Advertising</option>
+            <option value="Repairs">Repairs & Maintenance</option>
+            <option value="Supplies">Supplies / Stationery</option>
+            <option value="Taxes">Taxes / Fees</option>
+            <option value="Other">Other / Misc</option>
+          </select>
+        </div>
+        <div class="form-group mb-4">
+          <label>Amount (Rs.) *</label>
+          <input type="number" id="expAmount" class="form-input" step="0.01" required>
+        </div>
+        <div class="form-group mb-4">
+          <label>Payment Account *</label>
+          <select id="expAccount" class="form-input" required></select>
+        </div>
+        <div class="form-group mb-4">
+          <label>Description *</label>
+          <input type="text" id="expDescription" class="form-input" required>
+        </div>
+        <div class="form-group">
+          <label>Date</label>
+          <input type="date" id="expDate" class="form-input">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('expenseModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveExpense()"><i class="fas fa-save"></i> Save Expense</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Branch Modal -->
+  <div id="branchModal" class="modal-overlay" style="display:none">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="branchModalTitle"><i class="fas fa-store"></i> Add Branch</h3>
+        <button class="modal-close" onclick="closeModal('branchModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editBranchId">
+        <div class="form-grid cols-1">
+          <div class="form-group"><label>Branch Code *</label><input type="text" id="branchCode" class="form-input" placeholder="e.g. KANDY, COL02" required></div>
+          <div class="form-group"><label>Branch Name *</label><input type="text" id="branchName" class="form-input" placeholder="e.g. Kandy Outlet" required></div>
+          <div class="form-group"><label>Contact Number *</label><input type="text" id="branchContact" class="form-input" placeholder="e.g. 0812234567" required></div>
+          <div class="form-group"><label>Address *</label><input type="text" id="branchAddress" class="form-input" placeholder="e.g. Peradeniya Road, Kandy" required></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('branchModal')">Cancel</button>
+        <button class="action-btn primary" onclick="saveBranch()"><i class="fas fa-save"></i> Save Branch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stock Transfer Modal -->
+  <div id="stockTransferModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-xl">
+      <div class="modal-header">
+        <h3><i class="fas fa-exchange-alt"></i> Stock Transfer between Branches</h3>
+        <button class="modal-close" onclick="closeModal('stockTransferModal')">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Source Branch (Transfer From) *</label>
+            <select id="transferSourceBranch" class="form-input" onchange="onTransferSourceBranchChange()"></select>
+          </div>
+          <div class="form-group">
+            <label>Destination Branch (Transfer To) *</label>
+            <select id="transferDestBranch" class="form-input"></select>
+          </div>
+          <div class="form-group">
+            <label>Transfer Number</label>
+            <input type="text" id="transferNo" class="form-input" readonly>
+          </div>
+        </div>
+
+        <h4 class="text-sm font-semibold text-gray-300 mt-6 mb-2 border-b border-gray-700 pb-1"><i class="fas fa-cart-plus"></i> Select Products to Transfer</h4>
+        <div class="flex flex-row items-end gap-3 flex-wrap md:flex-nowrap mb-4">
+          <div class="form-group flex-1" style="min-width: 320px; position: relative;">
+            <label>Product *</label>
+            <input type="text" id="transferProductSearch" class="form-input w-full" placeholder="Search and select product..." autocomplete="off" style="height: 38px;">
+            <input type="hidden" id="transferProductItem" value="">
+            <div id="transferProductDropdown" class="custom-select-dropdown w-full" style="display: none; position: absolute; top: 100%; left: 0; right: 0;"></div>
+          </div>
+          <div class="form-group" style="width: 160px;">
+            <label>Available Stock</label>
+            <input type="number" id="transferAvailStock" class="form-input w-full" placeholder="0" readonly>
+          </div>
+          <div class="form-group" style="width: 120px;">
+            <label>Transfer Qty *</label>
+            <input type="number" id="transferQuantity" class="form-input w-full" value="1" min="0.001" step="any">
+          </div>
+          <button class="action-btn primary" onclick="addTransferItem()" style="height: 40px; padding: 0 20px; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 6px;">
+            <i class="fas fa-plus"></i> Add Item
+          </button>
+        </div>
+
+        <h4 class="text-sm font-semibold text-gray-300 mt-6 mb-2"><i class="fas fa-list"></i> Transfer Items List</h4>
+        <div class="table-wrapper max-h-60 overflow-y-auto">
+          <table class="data-table">
+            <thead>
+              <tr><th>Product</th><th>Source Stock</th><th>Transfer Quantity</th><th>Remaining Stock</th><th></th></tr>
+            </thead>
+            <tbody id="transferItemsBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('stockTransferModal')">Cancel</button>
+        <button class="action-btn primary" onclick="executeStockTransfer()"><i class="fas fa-exchange-alt"></i> Execute Transfer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stock Transfer Details Modal -->
+  <div id="transferDetailsModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3><i class="fas fa-receipt"></i> Stock Transfer Details</h3>
+        <button class="modal-close" onclick="closeModal('transferDetailsModal')">&times;</button>
+      </div>
+      <div class="modal-body" id="transferDetailsContent">
+        <!-- Will be populated dynamically -->
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('transferDetailsModal')">Close</button>
+      </div>
+    </div>
+  </div>
+    </div>
+  </div>
+
+  <!-- Stock History Modal -->
+  <div id="stockHistoryModal" class="modal-overlay" style="display:none">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3><i class="fas fa-history"></i> Stock History: <span id="historyProductName" class="text-blue-400"></span></h3>
+        <button class="modal-close" onclick="closeModal('stockHistoryModal')">&times;</button>
+      </div>
+      <div class="modal-body p-0">
+        <div class="table-wrapper m-0" style="max-height: 400px; overflow-y: auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date & Time</th>
+                <th>Branch</th>
+                <th>Type</th>
+                <th>Change</th>
+                <th>Old Stock</th>
+                <th>New Stock</th>
+                <th>Reference</th>
+              </tr>
+            </thead>
+            <tbody id="stockHistoryBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="action-btn secondary" onclick="closeModal('stockHistoryModal')">Close</button>
+      </div>
+    </div>
+  </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://html2canvas.hertzen.com/dist/html2canvas.min.js"></script>
+  <script src="js/db.js?v=1.2"></script>
+  <script src="js/accounting.js?v=1.1"></script>
+  <script src="js/financial.js?v=1.1"></script>
+  <script src="js/reports.js?v=1.1"></script>
+  <script src="js/app.js?v=1.1"></script>
+</body>
+</html>
